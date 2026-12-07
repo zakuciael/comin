@@ -24,22 +24,45 @@ func New() Scheduler {
 	return sched
 }
 
-func (s Scheduler) FetchRemotes(fetcher *fetcher.GitFetcher, remotes []types.Remote) {
+func (s Scheduler) FetchRemotes(f fetcher.Fetcher, remotes []types.Remote) {
 	for _, remote := range remotes {
 		if remote.Poller.Period != 0 {
 			logrus.Infof("scheduler: starting the period job for the remote '%s' with period %ds", remote.Name, remote.Poller.Period)
+			name := remote.Name
 			_, _ = s.s.NewJob(
 				gocron.DurationJob(
 					time.Duration(remote.Poller.Period)*time.Second,
 				),
 				gocron.NewTask(
 					func() {
-						logrus.Debugf("scheduler: running task for remote %s", remote.Name)
-						fetcher.TriggerFetch([]string{remote.Name})
+						logrus.Debugf("scheduler: running task for remote %s", name)
+						f.TriggerFetch([]string{name})
 					},
 				),
 				gocron.WithSingletonMode(gocron.LimitModeReschedule),
-				gocron.WithName(fmt.Sprintf("fetch-remote-%s", remote.Name)),
+				gocron.WithName(fmt.Sprintf("fetch-remote-%s", name)),
+			)
+		}
+	}
+}
+
+func (s Scheduler) FetchNiks3Remotes(f fetcher.Fetcher, remotes map[string]types.Niks3Remote) {
+	for name, remote := range remotes {
+		if remote.Poller.Period != 0 {
+			logrus.Infof("scheduler: starting the period job for the niks3 remote '%s' with period %ds", name, remote.Poller.Period)
+			remoteName := name
+			_, _ = s.s.NewJob(
+				gocron.DurationJob(
+					time.Duration(remote.Poller.Period)*time.Second,
+				),
+				gocron.NewTask(
+					func() {
+						logrus.Debugf("scheduler: running task for niks3 remote %s", remoteName)
+						f.TriggerFetch([]string{remoteName})
+					},
+				),
+				gocron.WithSingletonMode(gocron.LimitModeReschedule),
+				gocron.WithName(fmt.Sprintf("fetch-niks3-remote-%s", remoteName)),
 			)
 		}
 	}

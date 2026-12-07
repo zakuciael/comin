@@ -5,6 +5,9 @@ const OperationSwitch = "switch"
 const OperationBoot = "boot"
 const OperationNull = "null"
 
+const FetcherTypeGit = "git"
+const FetcherTypeNiks3 = "niks3"
+
 type Remote struct {
 	Name     string
 	URL      string
@@ -56,9 +59,9 @@ type HttpServer struct {
 }
 
 type Grpc struct {
-	UnixSocketPath    string `yaml:"unix_socket_path"`
-	UnixSocketMode    string `yaml:"unix_socket_mode"`
-	UnixSocketGroup   string `yaml:"unix_socket_group"`
+	UnixSocketPath  string `yaml:"unix_socket_path"`
+	UnixSocketMode  string `yaml:"unix_socket_mode"`
+	UnixSocketGroup string `yaml:"unix_socket_group"`
 }
 
 type Confirmer struct {
@@ -72,21 +75,41 @@ type Retention struct {
 	DeploymentAnyCapacity        int `yaml:"deployment_any_capacity"`
 }
 
+type Niks3Remote struct {
+	URL       string `yaml:"url"`
+	Operation string `yaml:"operation"`
+	Poller    Poller `yaml:"poller"`
+}
+
+type Niks3Fetcher struct {
+	Remotes map[string]Niks3Remote `yaml:"remotes"`
+}
+
+type GitFetcher struct {
+	RepositoryType        string   `yaml:"repository_type"`
+	RepositorySubdir      string   `yaml:"repository_subdir"`
+	Submodules            bool     `yaml:"submodules"`
+	SystemAttr            string   `yaml:"system_attr"`
+	Remotes               []Remote `yaml:"remotes"`
+	GpgPublicKeyPaths     []string `yaml:"gpg_public_key_paths"`
+	SshAllowedSignersPath string   `yaml:"ssh_allowed_signers_path"`
+}
+
+type Fetcher struct {
+	// Exclusive fetcher type: git | niks3
+	Type  string       `yaml:"type"`
+	Git   GitFetcher   `yaml:"git"`
+	Niks3 Niks3Fetcher `yaml:"niks3"`
+}
+
 type Configuration struct {
-	Hostname      string `yaml:"hostname"`
-	StateDir      string `yaml:"state_dir"`
-	StateFilepath string `yaml:"state_filepath"`
-	// RepositoryType describes type of the repository. It can currently only be "flake"
-	RepositoryType        string     `yaml:"repository_type"`
-	RepositorySubdir      string     `yaml:"repository_subdir"`
-	Submodules            bool       `yaml:"submodules"`
-	SystemAttr            string     `yaml:"system_attr"`
-	Remotes               []Remote   `yaml:"remotes"`
+	Hostname              string     `yaml:"hostname"`
+	StateDir              string     `yaml:"state_dir"`
+	StateFilepath         string     `yaml:"state_filepath"`
+	Fetcher               Fetcher    `yaml:"fetcher"`
 	ApiServer             HttpServer `yaml:"api_server"`
 	Grpc                  Grpc       `yaml:"grpc"`
 	Exporter              HttpServer `yaml:"exporter"`
-	GpgPublicKeyPaths     []string   `yaml:"gpg_public_key_paths"`
-	SshAllowedSignersPath string     `yaml:"ssh_allowed_signers_path"`
 	PostDeploymentCommand string     `yaml:"post_deployment_command"`
 	PostBuildCommand      string     `yaml:"post_build_command"`
 	BuildConfirmer        Confirmer  `yaml:"build_confirmer"`

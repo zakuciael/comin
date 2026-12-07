@@ -42,6 +42,19 @@ func longStatus(status *pb.State) {
 			)
 		}
 	}
+	if niks3Status := status.Fetcher.GetNiks3Status(); niks3Status != nil {
+		for _, r := range niks3Status.Remotes {
+			fetched := "never"
+			if r.FetchedAt != nil {
+				fetched = humanize.Time(r.FetchedAt.AsTime())
+			}
+			path := ""
+			if r.Pininfo != nil {
+				path = r.Pininfo.StorePath
+			}
+			fmt.Printf("    Remote %s %s path %s fetched %s\n", r.Name, r.Url, path, fetched)
+		}
+	}
 	fmt.Printf("  Builder\n")
 	if status.Builder.Generation != nil {
 		store.GenerationShow(status.Builder.Generation)
@@ -79,32 +92,28 @@ func onelineStatus(status *pb.State) {
 		fmt.Printf(" ⏸️ ")
 	}
 	if status.Builder.Generation != nil && status.Builder.IsEvaluating.GetValue() {
-		git := getGitFromGeneration(status.Builder.Generation)
-		fmt.Printf(" eval   %s/%s (%s)", git.SelectedRemoteName, git.SelectedBranchName,
+		fmt.Printf(" eval   %s (%s)", generationDisplayRef(status.Builder.Generation),
 			humanize.Time(status.Builder.Generation.EvalStartedAt.AsTime()))
 	} else if status.Builder.Generation != nil && status.Builder.IsBuilding.GetValue() {
-		git := getGitFromGeneration(status.Builder.Generation)
-		fmt.Printf(" build  %s/%s (%s)", git.SelectedRemoteName, git.SelectedBranchName,
+		fmt.Printf(" build  %s (%s)", generationDisplayRef(status.Builder.Generation),
 			humanize.Time(status.Builder.Generation.BuildStartedAt.AsTime()))
 	} else if status.Builder.Generation != nil && status.Builder.Generation.EvalStatus == store.EvalFailed.String() {
-		git := getGitFromGeneration(status.Builder.Generation)
-		fmt.Printf(" %s/%s (%s)", git.SelectedRemoteName, git.SelectedBranchName,
+		fmt.Printf(" %s (%s)", generationDisplayRef(status.Builder.Generation),
 			humanize.Time(status.Builder.Generation.EvalEndedAt.AsTime()))
 	} else if status.Builder.Generation != nil && status.Builder.Generation.BuildStatus == store.BuildFailed.String() {
-		git := getGitFromGeneration(status.Builder.Generation)
-		fmt.Printf(" %s/%s (%s)", git.SelectedRemoteName, git.SelectedBranchName,
+		fmt.Printf(" %s (%s)", generationDisplayRef(status.Builder.Generation),
 			humanize.Time(status.Builder.Generation.BuildEndedAt.AsTime()))
 	} else if status.Deployer.Deployment != nil {
-		git := getGitFromGeneration(status.Deployer.Deployment.Generation)
+		ref := generationDisplayRef(status.Deployer.Deployment.Generation)
 		switch status.Deployer.Deployment.Status {
 		case store.StatusToString(store.Running):
-			fmt.Printf(" deploy %s/%s (%s)", git.SelectedRemoteName, git.SelectedBranchName,
+			fmt.Printf(" deploy %s (%s)", ref,
 				humanize.Time(status.Deployer.Deployment.EndedAt.AsTime()))
 		case store.StatusToString(store.Failed):
-			fmt.Printf(" %s/%s (%s)", git.SelectedRemoteName, git.SelectedBranchName,
+			fmt.Printf(" %s (%s)", ref,
 				humanize.Time(status.Deployer.Deployment.EndedAt.AsTime()))
 		case store.StatusToString(store.Done):
-			fmt.Printf(" %s/%s (%s)", git.SelectedRemoteName, git.SelectedBranchName,
+			fmt.Printf(" %s (%s)", ref,
 				humanize.Time(status.Deployer.Deployment.EndedAt.AsTime()))
 		}
 	}

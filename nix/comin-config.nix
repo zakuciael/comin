@@ -7,16 +7,39 @@
 let
   cfg = config;
   yaml = pkgs.formats.yaml { };
+  fetcher = cfg.services.comin.fetcher;
 in
 rec {
   cominConfig = {
     hostname = cfg.services.comin.hostname;
     state_dir = "/var/lib/comin";
-    repository_type = cfg.services.comin.repositoryType;
-    repository_subdir = cfg.services.comin.repositorySubdir;
-    submodules = cfg.services.comin.submodules;
-    system_attr = cfg.services.comin.systemAttr;
-    remotes = cfg.services.comin.remotes;
+    fetcher = {
+      type = fetcher.type;
+    }
+    // lib.optionalAttrs (fetcher.type == "git") {
+      git = {
+        repository_type = fetcher.git.repositoryType;
+        repository_subdir = fetcher.git.repositorySubdir;
+        submodules = fetcher.git.submodules;
+        system_attr = fetcher.git.systemAttr;
+        remotes = fetcher.git.remotes;
+        gpg_public_key_paths = fetcher.git.gpgPublicKeyPaths;
+      }
+      // (lib.optionalAttrs (fetcher.git.sshAllowedSignersPath != null) {
+        ssh_allowed_signers_path = fetcher.git.sshAllowedSignersPath;
+      });
+    }
+    // lib.optionalAttrs (fetcher.type == "niks3") {
+      niks3 = {
+        remotes = lib.mapAttrs (
+          _name: remote: {
+            url = remote.url;
+            operation = remote.operation;
+            poller = remote.poller;
+          }
+        ) fetcher.niks3.remotes;
+      };
+    };
     exporter = {
       listen_address = cfg.services.comin.exporter.listen_address;
       port = cfg.services.comin.exporter.port;
@@ -26,7 +49,6 @@ rec {
       unix_socket_mode = cfg.services.comin.grpc.unix_socket_mode;
       unix_socket_group = cfg.services.comin.grpc.unix_socket_group;
     };
-    gpg_public_key_paths = cfg.services.comin.gpgPublicKeyPaths;
     build_confirmer = cfg.services.comin.buildConfirmer;
     deploy_confirmer = cfg.services.comin.deployConfirmer;
     retention = cfg.services.comin.retention;
@@ -35,9 +57,6 @@ rec {
     build_attempts_limit = cfg.services.comin.buildAttemptsLimit;
     build_retry_timer = cfg.services.comin.buildRetryTimer;
   }
-  // (lib.optionalAttrs (cfg.services.comin.sshAllowedSignersPath != null) {
-    ssh_allowed_signers_path = cfg.services.comin.sshAllowedSignersPath;
-  })
   // (lib.optionalAttrs (cfg.services.comin.postDeploymentCommand != null) {
     post_deployment_command = cfg.services.comin.postDeploymentCommand;
   })

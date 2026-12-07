@@ -103,6 +103,10 @@ func deploymentList(dpls []*protobuf.Deployment, store *protobuf.Store, newestFi
 			git := dpl.Generation.Source.GetGit()
 			fmt.Printf("    commit id        %s\n", git.SelectedCommitId)
 		}
+		if dpl.Generation.Source != nil && dpl.Generation.Source.GetNiks3() != nil {
+			pin := dpl.Generation.Source.GetNiks3()
+			fmt.Printf("    pin              %s %s\n", pin.Name, pin.StorePath)
+		}
 		if lists := retentionListsForDeployment(dpl.Uuid, store); len(lists) > 0 {
 			fmt.Printf("  part of retention  %s\n", strings.Join(lists, ", "))
 		}

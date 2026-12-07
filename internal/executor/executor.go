@@ -11,9 +11,9 @@ import (
 )
 
 type EvalFunc func(ctx context.Context, source *protobuf.Source, stdout, stderr io.WriteCloser) (drvPath string, outPath string, machineId string, err error)
-type BuildFunc func(ctx context.Context, drvPath string, stdout, stdin io.WriteCloser) error
+type BuildFunc func(ctx context.Context, drvPath, outPath string, stdout, stderr io.WriteCloser) error
 
-func New(repositoryType, repositoryPath string, submodules bool) (e Executor, err error) {
+func NewGit(repositoryType, repositoryPath string, submodules bool) (e Executor, err error) {
 	switch repositoryType {
 	case "flake":
 		if runtime.GOOS == "darwin" {
@@ -25,7 +25,12 @@ func New(repositoryType, repositoryPath string, submodules bool) (e Executor, er
 	case "nix":
 		return NewGitNixNixOS(repositoryPath, submodules)
 	}
-	return e, fmt.Errorf("failed to create the executor: %s", err)
+	return e, fmt.Errorf("failed to create the executor for repository type %q", repositoryType)
+}
+
+// New is kept as an alias for NewGit for compatibility with existing call sites.
+func New(repositoryType, repositoryPath string, submodules bool) (e Executor, err error) {
+	return NewGit(repositoryType, repositoryPath, submodules)
 }
 
 // Executor contains the function used by comin to actually do actions
@@ -35,7 +40,7 @@ func New(repositoryType, repositoryPath string, submodules bool) (e Executor, er
 // https://github.com/nlewo/comin/pull/74)
 type Executor interface {
 	Eval(ctx context.Context, source *protobuf.Source, stdout, stderr io.WriteCloser) (drvPath string, outPath string, machineId string, err error)
-	Build(ctx context.Context, drvPath string, stdout, stdin io.WriteCloser) (err error)
+	Build(ctx context.Context, drvPath, outPath string, stdout, stderr io.WriteCloser) (err error)
 	Deploy(ctx context.Context, outPath, operation string, profilePaths []string, stdout, stderr io.WriteCloser) (needToRestartComin bool, profilePath string, err error)
 	NeedToReboot(outPath, operation string) bool
 	ReadMachineId() (string, error)

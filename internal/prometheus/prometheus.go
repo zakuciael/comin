@@ -9,14 +9,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// getGitFromGeneration is a helper function to safely extract Git source from a Generation
-func getGitFromGeneration(g *protobuf.Generation) *protobuf.Git {
-	if g != nil && g.Source != nil {
-		return g.Source.GetGit()
-	}
-	return &protobuf.Git{}
-}
-
 type Prometheus struct {
 	promRegistry         *prometheus.Registry
 	buildInfo            *prometheus.GaugeVec
@@ -129,8 +121,7 @@ func Subscribe(broker *brokerPkg.Broker, metrics *Prometheus) {
 			case m.GetDeploymentFinishedType() != nil:
 				d := m.GetDeploymentFinishedType().GetDeployment()
 				metrics.lastDeploymentFailed.Set(boolToFloat64(d.GetStatus() == "failed"))
-				git := getGitFromGeneration(d.GetGeneration())
-				metrics.SetDeploymentInfo(git.GetSelectedCommitId(), d.GetStatus())
+				metrics.SetDeploymentInfo(protobuf.GenerationMetricRef(d.GetGeneration()), d.GetStatus())
 
 			case m.GetSuspend() != nil:
 				metrics.isSuspended.Set(boolToFloat64(true))
@@ -147,15 +138,29 @@ func Subscribe(broker *brokerPkg.Broker, metrics *Prometheus) {
 
 func updateFetched(fetched *protobuf.Event_Fetched, metrics *Prometheus) {
 	metrics.lastFetchFailed.Reset()
-	for _, repo := range fetched.GetGitRepositoryStatus().GetRemotes() {
-		status := "failed"
-		success := repo.GetFetched().GetValue()
-		if success {
-			status = "succeeded"
-		}
+	if gitStatus := fetched.GetGitRepositoryStatus(); gitStatus != nil {
+		for _, repo := range gitStatus.GetRemotes() {
+			status := "failed"
+			success := repo.GetFetched().GetValue()
+			if success {
+				status = "succeeded"
+			}
 
-		metrics.IncFetchCounter(repo.GetName(), status)
-		metrics.lastFetchFailed.With(prometheus.Labels{"remote_name": repo.GetName()}).Set(boolToFloat64(!success))
+			metrics.IncFetchCounter(repo.GetName(), status)
+			metrics.lastFetchFailed.With(prometheus.Labels{"remote_name": repo.GetName()}).Set(boolToFloat64(!success))
+		}
+		return
+	}
+	if niks3Status := fetched.GetNiks3Status(); niks3Status != nil {
+		for _, remote := range niks3Status.GetRemotes() {
+			status := "failed"
+			success := remote.GetFetched().GetValue()
+			if success {
+				status = "succeeded"
+			}
+			metrics.IncFetchCounter(remote.GetName(), status)
+			metrics.lastFetchFailed.With(prometheus.Labels{"remote_name": remote.GetName()}).Set(boolToFloat64(!success))
+		}
 	}
 }
 

@@ -21,12 +21,31 @@ var (
 	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 )
 
-// getGitFromGeneration is a helper function to safely extract Git source from a Generation
-func getGitFromGeneration(g *protobuf.Generation) *protobuf.Git {
-	if g != nil && g.Source != nil {
-		return g.Source.GetGit()
+func generationSourceLine(g *protobuf.Generation) (label, value string) {
+	if g == nil || g.Source == nil {
+		return "Source:  ", ""
 	}
-	return &protobuf.Git{}
+	if pin := g.Source.GetNiks3(); pin != nil {
+		return "Pin:     ", fmt.Sprintf("%s %s", pin.Name, pin.StorePath)
+	}
+	if git := g.Source.GetGit(); git != nil {
+		commitID := git.SelectedCommitId
+		if len(commitID) > 8 {
+			commitID = commitID[:8]
+		}
+		return "Commit:  ", fmt.Sprintf("%s from %s/%s", commitID, git.SelectedRemoteName, git.SelectedBranchName)
+	}
+	return "Source:  ", ""
+}
+
+func generationMessage(g *protobuf.Generation) string {
+	if g == nil || g.Source == nil {
+		return ""
+	}
+	if git := g.Source.GetGit(); git != nil {
+		return commitMsgSummary(git.SelectedCommitMsg)
+	}
+	return ""
 }
 
 func formatTime(t time.Time) string {
@@ -56,6 +75,7 @@ func boolToString(v bool) string {
 type FetcherModel struct {
 	IsFetching          bool
 	GitRepositoryStatus *protobuf.GitRepositoryStatus
+	Niks3Status         *protobuf.Niks3Status
 }
 
 func (fm FetcherModel) View() string {
@@ -68,6 +88,24 @@ func (fm FetcherModel) View() string {
 		status = dimStyle.Render("idle")
 	}
 	b.WriteString(sectionStyle.Render("Fetcher") + "      " + status + "\n")
+
+	if fm.Niks3Status != nil {
+		for _, r := range fm.Niks3Status.Remotes {
+			fetchedAt := ""
+			if r.FetchedAt != nil {
+				fetchedAt = dimStyle.Render(" fetched " + formatTime(r.FetchedAt.AsTime()))
+			}
+			b.WriteString("  " + labelStyle.Render("Remote:    ") + r.Name + fetchedAt + "\n")
+			b.WriteString("    " + labelStyle.Render("URL:     ") + r.Url + "\n")
+			if r.FetchErrorMsg != "" {
+				b.WriteString("    " + labelStyle.Render("Error:   ") + r.FetchErrorMsg + "\n")
+			}
+			if r.Pininfo != nil && r.Pininfo.StorePath != "" {
+				b.WriteString("    " + labelStyle.Render("Path:    ") + r.Pininfo.StorePath + "\n")
+			}
+		}
+		return b.String()
+	}
 
 	if fm.GitRepositoryStatus == nil {
 		return b.String()
@@ -142,14 +180,11 @@ func (bm BuilderModel) View() string {
 
 	if bm.Generation != nil {
 		g := bm.Generation
-		git := getGitFromGeneration(g)
-		commitID := git.SelectedCommitId
-		if len(commitID) > 8 {
-			commitID = commitID[:8]
+		srcLabel, srcValue := generationSourceLine(g)
+		if srcValue != "" {
+			b.WriteString("  " + labelStyle.Render(srcLabel) + srcValue + "\n")
 		}
-		b.WriteString("  " + labelStyle.Render("Commit:  ") +
-			fmt.Sprintf("%s from %s/%s\n", commitID, git.SelectedRemoteName, git.SelectedBranchName))
-		if msg := commitMsgSummary(git.SelectedCommitMsg); msg != "" {
+		if msg := generationMessage(g); msg != "" {
 			b.WriteString("  " + labelStyle.Render("Message: ") + msg + "\n")
 		}
 
@@ -226,14 +261,11 @@ func (dm DeployerModel) View() string {
 		d := dm.Deployment
 		if d.Generation != nil {
 			g := d.Generation
-			git := getGitFromGeneration(g)
-			commitID := git.SelectedCommitId
-			if len(commitID) > 8 {
-				commitID = commitID[:8]
+			srcLabel, srcValue := generationSourceLine(g)
+			if srcValue != "" {
+				b.WriteString("  " + labelStyle.Render(srcLabel) + srcValue + "\n")
 			}
-			b.WriteString("  " + labelStyle.Render("Commit:    ") +
-				fmt.Sprintf("%s from %s/%s\n", commitID, git.SelectedRemoteName, git.SelectedBranchName))
-			if msg := commitMsgSummary(git.SelectedCommitMsg); msg != "" {
+			if msg := generationMessage(g); msg != "" {
 				b.WriteString("  " + labelStyle.Render("Message:   ") + msg + "\n")
 			}
 		}
@@ -320,6 +352,7 @@ func UpdateManager(manager *ManagerModel, event *protobuf.Event) {
 		if state.Fetcher != nil {
 			manager.Fetcher.IsFetching = state.Fetcher.IsFetching.GetValue()
 			manager.Fetcher.GitRepositoryStatus = state.Fetcher.GetGitRepositoryStatus()
+			manager.Fetcher.Niks3Status = state.Fetcher.GetNiks3Status()
 		}
 	case *protobuf.Event_EvalStartedType:
 		manager.Builder.IsEvaluating = true
@@ -342,6 +375,7 @@ func UpdateManager(manager *ManagerModel, event *protobuf.Event) {
 	case *protobuf.Event_Fetched_:
 		manager.Fetcher.IsFetching = false
 		manager.Fetcher.GitRepositoryStatus = e.Fetched.GetGitRepositoryStatus()
+		manager.Fetcher.Niks3Status = e.Fetched.GetNiks3Status()
 	case *protobuf.Event_Suspend_:
 		manager.IsSuspended = true
 		manager.Builder.IsSuspended = true

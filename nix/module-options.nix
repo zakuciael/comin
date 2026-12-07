@@ -13,6 +13,34 @@ in
       [ "services" "comin" "flakeSubdirectory" ]
       [ "services" "comin" "repositorySubdir" ]
     )
+    (lib.mkRenamedOptionModule
+      [ "services" "comin" "repositorySubdir" ]
+      [ "services" "comin" "fetcher" "git" "repositorySubdir" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "services" "comin" "repositoryType" ]
+      [ "services" "comin" "fetcher" "git" "repositoryType" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "services" "comin" "submodules" ]
+      [ "services" "comin" "fetcher" "git" "submodules" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "services" "comin" "systemAttr" ]
+      [ "services" "comin" "fetcher" "git" "systemAttr" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "services" "comin" "remotes" ]
+      [ "services" "comin" "fetcher" "git" "remotes" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "services" "comin" "gpgPublicKeyPaths" ]
+      [ "services" "comin" "fetcher" "git" "gpgPublicKeyPaths" ]
+    )
+    (lib.mkRenamedOptionModule
+      [ "services" "comin" "sshAllowedSignersPath" ]
+      [ "services" "comin" "fetcher" "git" "sshAllowedSignersPath" ]
+    )
     (lib.mkIf cfg.enable {
       assertions = [
         {
@@ -20,12 +48,12 @@ in
           message = "You must set `networking.hostName` or `services.comin.hostname` explicitly in your NixOS configuration.";
         }
         {
-          assertion = cfg.repositoryType == "nix" || cfg.repositoryType == "flake" && cfg.systemAttr == null;
-          message = "When the `services.comin.repositoryType` is `flake`, the configuration attribute `services.comin.systemAttr` must not be set.";
+          assertion = cfg.fetcher.type != "git" || cfg.fetcher.git.repositoryType == "nix" || (cfg.fetcher.git.repositoryType == "flake" && cfg.fetcher.git.systemAttr == null);
+          message = "When the `services.comin.fetcher.git.repositoryType` is `flake`, the configuration attribute `services.comin.fetcher.git.systemAttr` must not be set.";
         }
         {
-          assertion = cfg.repositoryType == "flake" || cfg.repositoryType == "nix" && cfg.systemAttr != null;
-          message = "When the `services.comin.repositoryType` is `nix`, the the configuration attribute `services.comin.systemAttr` must be set.";
+          assertion = cfg.fetcher.type != "git" || cfg.fetcher.git.repositoryType == "flake" || (cfg.fetcher.git.repositoryType == "nix" && cfg.fetcher.git.systemAttr != null);
+          message = "When the `services.comin.fetcher.git.repositoryType` is `nix`, the configuration attribute `services.comin.fetcher.git.systemAttr` must be set.";
         }
       ];
     })
@@ -57,40 +85,260 @@ in
             or networking.hostName in your configuration.
           '';
         };
-        repositoryType = mkOption {
-          type = enum [
-            "flake"
-            "nix"
-          ];
-          default = "flake";
-          description = ''
-            The type of the repository to fetch. It can either contains a flake or a classical Nix expression.
-          '';
-        };
-        repositorySubdir = mkOption {
-          type = str;
-          default = ".";
-          description = ''
-            Subdirectory in the repository, containing a default.nix or a flake.nix file.
-          '';
-        };
-        systemAttr = mkOption {
-          type = nullOr str;
-          default = null;
-          description = ''
-            This is the attribute containing the machine toplevel
-            attribute. Note this is only used when the repositoryType is
-            'nix'. When the repository type is 'flake', the attribute is
-            derived from the hostname.
-          '';
-        };
-        submodules = mkOption {
-          type = bool;
-          default = false;
-          description = ''
-            Whether to fetch and include Git submodules when cloning the repository.
-            When enabled, this adds ?submodules=1 to the flake URL.
-          '';
+        fetcher = mkOption {
+          description = "Options for the exclusive configuration fetcher.";
+          default = { };
+          type = submodule {
+            options = {
+              type = mkOption {
+                type = enum [
+                  "git"
+                  "niks3"
+                ];
+                default = "git";
+                description = ''
+                  Either a git or niks3 fetcher. Only one fetcher type can be active.
+                '';
+              };
+              git = mkOption {
+                description = "Configuration for the git fetcher.";
+                default = { };
+                type = submodule {
+                  options = {
+                    repositoryType = mkOption {
+                      type = enum [
+                        "flake"
+                        "nix"
+                      ];
+                      default = "flake";
+                      description = ''
+                        The type of the repository to fetch. It can either contains a flake or a classical Nix expression.
+                      '';
+                    };
+                    repositorySubdir = mkOption {
+                      type = str;
+                      default = ".";
+                      description = ''
+                        Subdirectory in the repository, containing a default.nix or a flake.nix file.
+                      '';
+                    };
+                    systemAttr = mkOption {
+                      type = nullOr str;
+                      default = null;
+                      description = ''
+                        This is the attribute containing the machine toplevel
+                        attribute. Note this is only used when the repositoryType is
+                        'nix'. When the repository type is 'flake', the attribute is
+                        derived from the hostname.
+                      '';
+                    };
+                    submodules = mkOption {
+                      type = bool;
+                      default = false;
+                      description = ''
+                        Whether to fetch and include Git submodules when cloning the repository.
+                        When enabled, this adds ?submodules=1 to the flake URL.
+                      '';
+                    };
+                    remotes = mkOption {
+                      description = "Ordered list of repositories to pull.";
+                      type = listOf (submodule {
+                        options = {
+                          name = mkOption {
+                            type = str;
+                            description = ''
+                              The name of the remote.
+                            '';
+                          };
+                          url = mkOption {
+                            type = str;
+                            description = ''
+                              The URL of the repository.
+                            '';
+                          };
+                          auth = mkOption {
+                            description = "Authentication options.";
+                            default = { };
+                            type = submodule {
+                              options = {
+                                access_token_path = mkOption {
+                                  type = str;
+                                  default = "";
+                                  description = ''
+                                    The path of the auth file.
+                                  '';
+                                };
+                                username = mkOption {
+                                  type = str;
+                                  default = "comin";
+                                  description = ''
+                                    The username used to authenticate to the Git
+                                    remote repository. Note that any non empty
+                                    username is valid on GitLab and GitHub.
+                                  '';
+                                };
+                                ssh_deploy_key_path = mkOption {
+                                  type = str;
+                                  default = "";
+                                  description = ''
+                                    Path to the SSH private key used to authenticate to the Git remote.
+                                  '';
+                                };
+                                ssh_known_hosts_path = mkOption {
+                                  type = str;
+                                  default = "";
+                                  description = ''
+                                    Path to the known_hosts file used to verify the SSH
+                                    host key of the Git remote. Defaults to
+                                    /etc/ssh/ssh_known_hosts when unset. The remote's host
+                                    key must be present in this file.
+                                  '';
+                                };
+                              };
+                            };
+                          };
+                          timeout = mkOption {
+                            type = int;
+                            default = 300;
+                            description = ''
+                              Git fetch timeout in seconds.
+                            '';
+                          };
+                          branches = mkOption {
+                            description = "Branches to pull.";
+                            default = { };
+                            type = submodule {
+                              options = {
+                                main = mkOption {
+                                  default = { };
+                                  description = "The main branch to fetch.";
+                                  type = submodule {
+                                    options = {
+                                      name = mkOption {
+                                        type = str;
+                                        default = "main";
+                                        description = "The name of the main branch.";
+                                      };
+                                      operation = mkOption {
+                                        type = enum [
+                                          "switch"
+                                          "test"
+                                          "boot"
+                                        ];
+                                        default = "switch";
+                                        description = "The switch-to-configuration operation to do on this branch.";
+                                      };
+                                    };
+                                  };
+                                };
+                                testing = mkOption {
+                                  default = { };
+                                  description = "The testing branch to fetch.";
+                                  type = submodule {
+                                    options = {
+                                      name = mkOption {
+                                        type = str;
+                                        default = "testing-${config.services.comin.hostname}";
+                                        defaultText = lib.literalExpression "testing-\${config.services.comin.hostname}";
+                                        description = "The name of the testing branch.";
+                                      };
+                                      operation = mkOption {
+                                        type = enum [
+                                          "switch"
+                                          "test"
+                                          "boot"
+                                        ];
+                                        default = "test";
+                                        description = "The switch-to-configuration operation to do on this branch.";
+                                      };
+                                    };
+                                  };
+                                };
+                              };
+                            };
+                          };
+                          poller = mkOption {
+                            default = { };
+                            description = "The poller options.";
+                            type = submodule {
+                              options = {
+                                period = mkOption {
+                                  type = types.int;
+                                  default = 60;
+                                  description = ''
+                                    The poller period in seconds.
+                                  '';
+                                };
+                              };
+                            };
+                          };
+                        };
+                      });
+                    };
+                    gpgPublicKeyPaths = mkOption {
+                      description = "A list of GPG public key file paths. Each of this file should contains an armored GPG key.";
+                      type = listOf str;
+                      default = [ ];
+                    };
+                    sshAllowedSignersPath = mkOption {
+                      description = "An OpenSSH allowed signers file path used to verify SSH-signed Git commits.";
+                      type = nullOr str;
+                      default = null;
+                    };
+                  };
+                };
+              };
+              niks3 = mkOption {
+                description = "Configuration for the niks3 pin fetcher.";
+                default = { };
+                type = submodule {
+                  options = {
+                    remotes = mkOption {
+                      type = attrsOf (submodule {
+                        options = {
+                          url = mkOption {
+                            type = str;
+                            description = ''
+                              The URL of the Niks3 pin (GET returns a plain-text store path).
+                            '';
+                          };
+                          operation = mkOption {
+                            type = enum [
+                              "switch"
+                              "test"
+                            ];
+                            default = "switch";
+                            description = ''
+                              The switch-to-configuration operation to run when this pin updates.
+                            '';
+                          };
+                          poller = mkOption {
+                            default = { };
+                            description = "The poller options.";
+                            type = submodule {
+                              options = {
+                                period = mkOption {
+                                  type = types.int;
+                                  default = 60;
+                                  description = ''
+                                    The poller period in seconds.
+                                  '';
+                                };
+                              };
+                            };
+                          };
+                        };
+                      });
+                      default = { };
+                      description = ''
+                        Named niks3 remotes. Attribute names are remote names.
+                      '';
+                    };
+                  };
+                };
+              };
+            };
+          };
         };
         evalTimeout = mkOption {
           type = int;
@@ -180,141 +428,6 @@ in
             };
           };
         };
-        remotes = mkOption {
-          description = "Ordered list of repositories to pull.";
-          type = listOf (submodule {
-            options = {
-              name = mkOption {
-                type = str;
-                description = ''
-                  The name of the remote.
-                '';
-              };
-              url = mkOption {
-                type = str;
-                description = ''
-                  The URL of the repository.
-                '';
-              };
-              auth = mkOption {
-                description = "Authentication options.";
-                default = { };
-                type = submodule {
-                  options = {
-                    access_token_path = mkOption {
-                      type = str;
-                      default = "";
-                      description = ''
-                        The path of the auth file.
-                      '';
-                    };
-                    username = mkOption {
-                      type = str;
-                      default = "comin";
-                      description = ''
-                        The username used to authenticate to the Git
-                        remote repository. Note that any non empty
-                        username is valid on GitLab and GitHub.
-                      '';
-                    };
-                    ssh_deploy_key_path = mkOption {
-                      type = str;
-                      default = "";
-                      description = ''
-                        Path to the SSH private key used to authenticate to the Git remote.
-                      '';
-                    };
-                    ssh_known_hosts_path = mkOption {
-                      type = str;
-                      default = "";
-                      description = ''
-                        Path to the known_hosts file used to verify the SSH
-                        host key of the Git remote. Defaults to
-                        /etc/ssh/ssh_known_hosts when unset. The remote's host
-                        key must be present in this file.
-                      '';
-                    };
-                  };
-                };
-              };
-              timeout = mkOption {
-                type = int;
-                default = 300;
-                description = ''
-                  Git fetch timeout in seconds.
-                '';
-              };
-              branches = mkOption {
-                description = "Branches to pull.";
-                default = { };
-                type = submodule {
-                  options = {
-                    main = mkOption {
-                      default = { };
-                      description = "The main branch to fetch.";
-                      type = submodule {
-                        options = {
-                          name = mkOption {
-                            type = str;
-                            default = "main";
-                            description = "The name of the main branch.";
-                          };
-                          operation = mkOption {
-                            type = enum [
-                              "switch"
-                              "test"
-                              "boot"
-                            ];
-                            default = "switch";
-                            description = "The switch-to-configuration operation to do on this branch.";
-                          };
-                        };
-                      };
-                    };
-                    testing = mkOption {
-                      default = { };
-                      description = "The testing branch to fetch.";
-                      type = submodule {
-                        options = {
-                          name = mkOption {
-                            type = str;
-                            default = "testing-${config.services.comin.hostname}";
-                            defaultText = lib.literalExpression "testing-\${config.services.comin.hostname}";
-                            description = "The name of the testing branch.";
-                          };
-                          operation = mkOption {
-                            type = enum [
-                              "switch"
-                              "test"
-                              "boot"
-                            ];
-                            default = "test";
-                            description = "The switch-to-configuration operation to do on this branch.";
-                          };
-                        };
-                      };
-                    };
-                  };
-                };
-              };
-              poller = mkOption {
-                default = { };
-                description = "The poller options.";
-                type = submodule {
-                  options = {
-                    period = mkOption {
-                      type = types.int;
-                      default = 60;
-                      description = ''
-                        The poller period in seconds.
-                      '';
-                    };
-                  };
-                };
-              };
-            };
-          });
-        };
         debug = mkOption {
           type = types.bool;
           default = false;
@@ -334,18 +447,10 @@ in
             to migrate a configuration from a machine to another
             machine (with different hardware for instance) without
             impacting both.
-            Note it is only used by comin at evaluation.
+            Note it is only used by comin at git evaluation. When
+            `services.comin.fetcher.type = "niks3"`, machine-id gating
+            is skipped (niks3 Eval returns an empty machine id).
           '';
-        };
-        gpgPublicKeyPaths = mkOption {
-          description = "A list of GPG public key file paths. Each of this file should contains an armored GPG key.";
-          type = listOf str;
-          default = [ ];
-        };
-        sshAllowedSignersPath = mkOption {
-          description = "An OpenSSH allowed signers file path used to verify SSH-signed Git commits.";
-          type = nullOr str;
-          default = null;
         };
         postDeploymentCommand = mkOption {
           description = ''

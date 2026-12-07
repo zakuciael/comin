@@ -19,6 +19,7 @@ import (
 	"github.com/nlewo/comin/internal/prometheus"
 	"github.com/nlewo/comin/internal/scheduler"
 	"github.com/nlewo/comin/internal/store"
+	"github.com/nlewo/comin/internal/types"
 	"github.com/nlewo/comin/pkg/protobuf"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -42,7 +43,7 @@ type Manager struct {
 	prometheus      prometheus.Prometheus
 	storage         *store.Store
 	scheduler       scheduler.Scheduler
-	Fetcher         *fetcher.GitFetcher
+	Fetcher         fetcher.Fetcher
 	Builder         *builder.Builder
 	deployer        *deployer.Deployer
 	executor        executor.Executor
@@ -57,6 +58,10 @@ type Manager struct {
 	lastFetchedCommitId        string
 	lastFetchedBranchIsTesting *wrapperspb.BoolValue
 
+	// Pending niks3 pins waiting for eval/build, ordered switch-then-test then name.
+	pendingNiks3Pins []*protobuf.PinInfo
+	niks3PipelineBusy bool
+
 	broker       *broker.Broker
 	brokerEvents chan *protobuf.Event
 }
@@ -69,7 +74,7 @@ func filterEvents(event *protobuf.Event) bool {
 func New(s *store.Store,
 	p prometheus.Prometheus,
 	sched scheduler.Scheduler,
-	fetcher *fetcher.GitFetcher,
+	f fetcher.Fetcher,
 	builder *builder.Builder,
 	deployer *deployer.Deployer,
 	machineId string,
@@ -90,7 +95,7 @@ func New(s *store.Store,
 		prometheus:              p,
 		storage:                 s,
 		scheduler:               sched,
-		Fetcher:                 fetcher,
+		Fetcher:                 f,
 		Builder:                 builder,
 		deployer:                deployer,
 		executor:                executor,
@@ -160,6 +165,64 @@ func (m *Manager) Resume(ctx context.Context) error {
 	return nil
 }
 
+func (m *Manager) operationForGeneration(generation *protobuf.Generation) string {
+	if generation.Source != nil && generation.Source.GetNiks3() != nil {
+		operation := generation.Source.GetNiks3().Operation
+		if operation == "" {
+			return types.OperationSwitch
+		}
+		return operation
+	}
+	git := generation.Source.GetGit()
+	if git == nil {
+		return types.OperationTest
+	}
+	return m.getOperationFromConfigurationOperations(git.SelectedRemoteName, git.SelectedBranchName)
+}
+
+func (m *Manager) enqueueNiks3Updates(status *protobuf.Niks3Status) {
+	for _, remote := range fetcher.SortUpdatedNiks3Remotes(status.Remotes) {
+		m.pendingNiks3Pins = append(m.pendingNiks3Pins, remote.Pininfo)
+	}
+}
+
+func (m *Manager) startNextNiks3Generation(ctx context.Context) {
+	if m.niks3PipelineBusy || len(m.pendingNiks3Pins) == 0 {
+		return
+	}
+	pin := m.pendingNiks3Pins[0]
+	m.pendingNiks3Pins = m.pendingNiks3Pins[1:]
+	m.niks3PipelineBusy = true
+	logrus.Infof("manager: a generation is evaluating for niks3 remote %s path %s", pin.Name, pin.StorePath)
+	generation := m.storage.NewGenerationFromNiks3(pin, m.Builder.GetBuildAttemptsLimit())
+	if err := m.Builder.Eval(ctx, &generation); err != nil {
+		logrus.Error(err)
+		m.niks3PipelineBusy = false
+		m.startNextNiks3Generation(ctx)
+	}
+}
+
+func (m *Manager) finishNiks3PipelineStep(ctx context.Context) {
+	m.niks3PipelineBusy = false
+	m.startNextNiks3Generation(ctx)
+}
+
+func isNiks3Generation(g *protobuf.Generation) bool {
+	return g != nil && g.Source != nil && g.Source.GetNiks3() != nil
+}
+
+func (m *Manager) maybeFinishNiks3PipelineStep(ctx context.Context, g *protobuf.Generation) {
+	if g == nil {
+		if m.niks3PipelineBusy {
+			m.finishNiks3PipelineStep(ctx)
+		}
+		return
+	}
+	if isNiks3Generation(g) {
+		m.finishNiks3PipelineStep(ctx)
+	}
+}
+
 // FetchAndBuild fetches new commits. If a new commit is available, it
 // evaluates and builds the derivation. Once built, it pushes the
 // generation on a channel which is consumed by the deployer.
@@ -169,7 +232,15 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 			select {
 			case e := <-m.brokerEvents:
 				if fetched := e.GetFetched(); fetched != nil {
+					if status := fetched.GetNiks3Status(); status != nil {
+						m.enqueueNiks3Updates(status)
+						m.startNextNiks3Generation(ctx)
+						continue
+					}
 					rs := fetched.GetGitRepositoryStatus()
+					if rs == nil {
+						continue
+					}
 					// Check if the repository has been updated by comparing with last fetched state
 					updated := m.lastFetchedCommitId != rs.SelectedCommitId ||
 						(m.lastFetchedBranchIsTesting != nil && rs.SelectedBranchIsTesting != nil &&
@@ -195,13 +266,16 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 				generation, err := m.storage.GenerationGet(generationUUID)
 				if err != nil {
 					logrus.Error(err)
+					m.maybeFinishNiks3PipelineStep(ctx, nil)
 					continue
 				}
 				if generation.EvalErr != "" {
+					m.maybeFinishNiks3PipelineStep(ctx, &generation)
 					continue
 				}
 				if generation.MachineId != "" && m.machineId != generation.MachineId {
 					logrus.Infof("manager: the comin.machineId %s is not the host machine-id %s", generation.MachineId, m.machineId)
+					m.maybeFinishNiks3PipelineStep(ctx, &generation)
 				} else {
 					logrus.Infof("manager: the build of the generation %s is submitted", generation.Uuid)
 					m.BuildConfirmer.Submit(generationUUID)
@@ -213,26 +287,26 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 				generation, err := m.storage.GenerationGet(generationUUID)
 				if err != nil {
 					logrus.Error(err)
+					m.maybeFinishNiks3PipelineStep(ctx, nil)
 					continue
 				}
 				if generation.BuildErr == "" {
-					git := generation.Source.GetGit()
-					logrus.Infof("manager: a generation is available for deployment with commit %s", git.SelectedCommitId)
-					operation := m.getOperationFromConfigurationOperations(git.SelectedRemoteName, git.SelectedBranchName)
+					logrus.Infof("manager: a generation is available for deployment %s", generation.Uuid)
+					operation := m.operationForGeneration(&generation)
 					if !m.deployer.IsAlreadyDeployed(&generation, operation) {
 						m.DeployConfirmer.Submit(generationUUID)
 					}
 				} else {
 					logrus.Debugf("manager: the generation %s is not being deployed because it has the error: %s", generationUUID, generation.BuildErr)
 				}
+				m.maybeFinishNiks3PipelineStep(ctx, &generation)
 			case generationUUID := <-m.DeployConfirmer.confirmed:
 				generation, err := m.storage.GenerationGet(generationUUID)
 				if err != nil {
 					logrus.Error(err)
 					continue
 				}
-				git := generation.Source.GetGit()
-				operation := m.getOperationFromConfigurationOperations(git.SelectedRemoteName, git.SelectedBranchName)
+				operation := m.operationForGeneration(&generation)
 				reason := fmt.Sprintf("The generation %s needs to be deployed", generationUUID)
 				m.deployer.Submit(&generation, operation, false, reason)
 			}
@@ -246,7 +320,7 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 type ConfigurationOperations map[string](map[string]string)
 
 func (m *Manager) getOperationFromConfigurationOperations(remote, branch string) (operation string) {
-	operation = "test"
+	operation = types.OperationTest
 	branches, ok := m.configurationOperations[remote]
 	if !ok {
 		logrus.Errorf("manager: could not get the remote %s. Assuming 'test' operation", remote)

@@ -22,21 +22,56 @@ func Read(path string) (config types.Configuration, err error) {
 	if err := d.Decode(&config); err != nil {
 		return config, err
 	}
-	for i, remote := range config.Remotes {
-		// On GitLab and GitHub, any non blank username is working
-		if remote.Auth.Username == "" {
-			config.Remotes[i].Auth.Username = "comin"
-		}
-		if remote.Timeout == 0 {
-			config.Remotes[i].Timeout = 300
-		}
-		if remote.Branches.Main.Operation == "" {
-			config.Remotes[i].Branches.Main.Operation = "switch"
-		}
-		if remote.Branches.Testing.Operation == "" {
-			config.Remotes[i].Branches.Testing.Operation = "test"
-		}
 
+	if config.Fetcher.Type == "" {
+		config.Fetcher.Type = types.FetcherTypeGit
+	}
+	supportedFetcherTypes := []string{types.FetcherTypeGit, types.FetcherTypeNiks3}
+	if !slices.Contains(supportedFetcherTypes, config.Fetcher.Type) {
+		return config, fmt.Errorf("config: fetcher type is '%s' while it should be one of '%s'", config.Fetcher.Type, supportedFetcherTypes)
+	}
+
+	if config.Fetcher.Type == types.FetcherTypeGit {
+		for i, remote := range config.Fetcher.Git.Remotes {
+			// On GitLab and GitHub, any non blank username is working
+			if remote.Auth.Username == "" {
+				config.Fetcher.Git.Remotes[i].Auth.Username = "comin"
+			}
+			if remote.Timeout == 0 {
+				config.Fetcher.Git.Remotes[i].Timeout = 300
+			}
+			if remote.Branches.Main.Operation == "" {
+				config.Fetcher.Git.Remotes[i].Branches.Main.Operation = "switch"
+			}
+			if remote.Branches.Testing.Operation == "" {
+				config.Fetcher.Git.Remotes[i].Branches.Testing.Operation = "test"
+			}
+		}
+		if config.Fetcher.Git.RepositorySubdir == "" {
+			config.Fetcher.Git.RepositorySubdir = "."
+		}
+		supportedRepositoryTypes := []string{"flake", "nix"}
+		if !slices.Contains(supportedRepositoryTypes, config.Fetcher.Git.RepositoryType) {
+			return config, fmt.Errorf("config: repository type is '%s' while it be one of '%s'", config.Fetcher.Git.RepositoryType, supportedRepositoryTypes)
+		}
+	}
+
+	if config.Fetcher.Type == types.FetcherTypeNiks3 {
+		if config.Fetcher.Niks3.Remotes == nil {
+			config.Fetcher.Niks3.Remotes = map[string]types.Niks3Remote{}
+		}
+		for name, remote := range config.Fetcher.Niks3.Remotes {
+			if remote.URL == "" {
+				return config, fmt.Errorf("config: niks3 remote %q is missing url", name)
+			}
+			if remote.Operation == "" {
+				remote.Operation = types.OperationSwitch
+			}
+			if remote.Operation != types.OperationSwitch && remote.Operation != types.OperationTest {
+				return config, fmt.Errorf("config: niks3 remote %q operation must be switch or test, got %q", name, remote.Operation)
+			}
+			config.Fetcher.Niks3.Remotes[name] = remote
+		}
 	}
 
 	if config.ApiServer.ListenAddress == "" {
@@ -53,13 +88,6 @@ func Read(path string) (config types.Configuration, err error) {
 	}
 	if config.StateFilepath == "" {
 		config.StateFilepath = filepath.Join(config.StateDir, "state.json")
-	}
-	if config.RepositorySubdir == "" {
-		config.RepositorySubdir = "."
-	}
-	supportedRepositoryTypes := []string{"flake", "nix"}
-	if !slices.Contains(supportedRepositoryTypes, config.RepositoryType) {
-		return config, fmt.Errorf("config: repository type is '%s' while it be one of '%s'", config.RepositoryType, supportedRepositoryTypes)
 	}
 	if config.Grpc.UnixSocketPath == "" {
 		config.Grpc.UnixSocketPath = "/run/comin-grpc.sock"
@@ -83,10 +111,10 @@ func Read(path string) (config types.Configuration, err error) {
 func MkGitConfig(config types.Configuration) types.GitConfig {
 	return types.GitConfig{
 		Path:                  filepath.Join(config.StateDir, "repository"),
-		Dir:                   config.RepositorySubdir,
-		Remotes:               config.Remotes,
-		GpgPublicKeyPaths:     config.GpgPublicKeyPaths,
-		SshAllowedSignersPath: config.SshAllowedSignersPath,
-		Submodules:            config.Submodules,
+		Dir:                   config.Fetcher.Git.RepositorySubdir,
+		Remotes:               config.Fetcher.Git.Remotes,
+		GpgPublicKeyPaths:     config.Fetcher.Git.GpgPublicKeyPaths,
+		SshAllowedSignersPath: config.Fetcher.Git.SshAllowedSignersPath,
+		Submodules:            config.Fetcher.Git.Submodules,
 	}
 }

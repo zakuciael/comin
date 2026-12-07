@@ -113,6 +113,10 @@ func StringToBuildStatus(statusStr string) BuildStatus {
 }
 
 func (s *Store) NewGeneration(hostname, repositoryDir, systemAttr string, rs *protobuf.GitRepositoryStatus, buildAttemptsLimit int) (g protobuf.Generation) {
+	return s.NewGenerationFromGit(hostname, repositoryDir, systemAttr, rs, buildAttemptsLimit)
+}
+
+func (s *Store) NewGenerationFromGit(hostname, repositoryDir, systemAttr string, rs *protobuf.GitRepositoryStatus, buildAttemptsLimit int) (g protobuf.Generation) {
 	// Find the selected remote URL
 	selectedRemoteUrl := ""
 	for _, remote := range rs.Remotes {
@@ -123,7 +127,7 @@ func (s *Store) NewGeneration(hostname, repositoryDir, systemAttr string, rs *pr
 	}
 
 	g = protobuf.Generation{
-		Uuid:   uuid.New().String(),
+		Uuid: uuid.New().String(),
 		Source: &protobuf.Source{
 			Source: &protobuf.Source_Git{
 				Git: &protobuf.Git{
@@ -142,9 +146,31 @@ func (s *Store) NewGeneration(hostname, repositoryDir, systemAttr string, rs *pr
 				},
 			},
 		},
-		EvalStatus:   EvalInit.String(),
-		BuildStatus: BuildInit.String(),
-		AttemptNumber: 0,
+		EvalStatus:         EvalInit.String(),
+		BuildStatus:        BuildInit.String(),
+		AttemptNumber:      0,
+		BuildAttemptsLimit: int32(buildAttemptsLimit),
+	}
+	s.persisted.Generations = append(s.persisted.Generations, &g)
+	return
+}
+
+func (s *Store) NewGenerationFromNiks3(pin *protobuf.PinInfo, buildAttemptsLimit int) (g protobuf.Generation) {
+	g = protobuf.Generation{
+		Uuid: uuid.New().String(),
+		Source: &protobuf.Source{
+			Source: &protobuf.Source_Niks3{
+				Niks3: &protobuf.PinInfo{
+					Name:      pin.Name,
+					StorePath: pin.StorePath,
+					Url:       pin.Url,
+					Operation: pin.Operation,
+				},
+			},
+		},
+		EvalStatus:         EvalInit.String(),
+		BuildStatus:        BuildInit.String(),
+		AttemptNumber:      0,
 		BuildAttemptsLimit: int32(buildAttemptsLimit),
 	}
 	s.persisted.Generations = append(s.persisted.Generations, &g)
@@ -158,6 +184,10 @@ func GenerationShow(g *protobuf.Generation) {
 		git := g.Source.GetGit()
 		fmt.Printf("%sCommit ID %s from %s/%s\n", padding, git.SelectedCommitId, git.SelectedRemoteName, git.SelectedBranchName)
 		fmt.Printf("%sCommit message: %s\n", padding, strings.Trim(git.SelectedCommitMsg, "\n"))
+	}
+	if g.Source != nil && g.Source.GetNiks3() != nil {
+		pin := g.Source.GetNiks3()
+		fmt.Printf("%sPin %s store path %s\n", padding, pin.Name, pin.StorePath)
 	}
 
 	if g.EvalStatus == EvalInit.String() {
